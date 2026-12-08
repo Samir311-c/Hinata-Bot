@@ -1,285 +1,148 @@
-const axios = require("axios");
-const FormData = require("form-data");
+const axios = require("axios"), fs = require("fs"), path = require("path");
 
-// ====== EDIT THESE TWO LINES ======
-const API_URL = "https://my-album-jabed.vercel.app"; // no trailing slash
-const API_KEY = "JABED500";                        // same as ADMIN_KEY on Vercel
-// ==================================
-
-const http = axios.create({ baseURL: API_URL, timeout: 120000, headers: { "x-api-key": API_KEY } });
-const isUrl = s => /^https?:\/\/\S+$/i.test(s || "");
-const isCatbox = s => /^https?:\/\/([\w-]+\.)?catbox\.moe\//i.test(s || "");
-const KIND = { video: "video", audio: "audio", photo: "photo", animated_image: "gif", sticker: "sticker", file: "file" };
-const errText = e => (e.response && e.response.data && e.response.data.error) || e.message;
-
-// 𝗕𝗼𝗹𝗱 𝗳𝗼𝗻𝘁 like your list design
-function bold(s) {
-  return String(s).replace(/[A-Za-z0-9]/g, c => {
-    const n = c.charCodeAt(0);
-    if (n >= 65 && n <= 90) return String.fromCodePoint(0x1d5d4 + n - 65);
-    if (n >= 97 && n <= 122) return String.fromCodePoint(0x1d5ee + n - 97);
-    return String.fromCodePoint(0x1d7ec + n - 48);
-  });
-}
-const pad2 = n => (n < 10 ? "0" + n : "" + n);
-
-function listText(folders) {
-  const lines = folders.map((f, i) => `║ ${f.icon} ${bold(pad2(i + 1))}. ${bold(f.title)} 🐤`);
-  return (
-    "╔══════════════════════╗\n" +
-    `║ 🎵 ${bold("Album Video List")} 🎶\n` +
-    "╠══════════════════════╣\n" +
-    lines.join("\n") + "\n" +
-    "╚══════════════════════╝\n" +
-    "🔰 নাম্বার লিখে রিপ্লাই দিন, অথবা লিখুন: album <নাম>"
-  );
-}
-
-async function sendMedia(message, folder, n) {
-  let data;
-  try {
-    data = (await http.get("/api/album", { params: { type: folder, n } })).data;
-  } catch (e) {
-    const msg = errText(e);
-    return message.reply(`❌ ${msg}\n📂 ফোল্ডার লিস্ট দেখতে লিখুন: album`);
-  }
-  try {
-    const stream = await global.utils.getStreamFromURL(data.url);
-    return message.reply({
-      body: `${data.icon} ${data.title}  •  #${data.number}/${data.total}`,
-      attachment: stream
-    });
-  } catch (e) {
-    return message.reply(`⚠️ মিডিয়া পাঠানো যায়নি (লিংক নষ্ট হতে পারে)।\n🔗 ${data.url}\n#${data.number} (${data.title})`);
-  }
-}
-
-// Upload a file straight to catbox from the bot (no size limit here, the bot is not on Vercel)
-async function uploadCatbox(buffer, kind, url) {
-  const valid = ["mp4", "mov", "webm", "mkv", "3gp", "mp3", "m4a", "ogg", "wav", "opus", "aac", "gif", "jpg", "jpeg", "png", "webp"];
-  let ext = "";
-  try { ext = (new URL(url).pathname.split(".").pop() || "").toLowerCase(); } catch (e) {}
-  if (!valid.includes(ext)) ext = { video: "mp4", audio: "mp3", gif: "gif", photo: "jpg" }[kind] || "jpg";
-  const fd = new FormData();
-  fd.append("reqtype", "fileupload");
-  fd.append("fileToUpload", buffer, { filename: "media_" + Date.now() + "." + ext });
-  const up = await axios.post("https://catbox.moe/user/api.php", fd, {
-    headers: fd.getHeaders(), maxBodyLength: Infinity, maxContentLength: Infinity, timeout: 600000
-  });
-  const link = String(up.data).trim();
-  if (!/^https?:\/\//.test(link)) throw new Error("catbox: " + link.slice(0, 100));
-  return link;
-}
-
-// Save one media. Order: 1) your own storage via the server  2) small direct upload  3) catbox from the bot.
-// Catbox links are always saved as they are.
-async function saveToServer(folder, att) {
-  if (isCatbox(att.url)) {
-    const r = await http.post("/api/add", { category: folder, url: att.url, kind: att.kind, fetch: false });
-    return Object.assign({ via: "catbox link" }, r.data);
-  }
-  const errors = [];
-  try {
-    const r = await http.post("/api/add", { category: folder, url: att.url, kind: att.kind, fetch: true });
-    return Object.assign({ via: "own storage" }, r.data);
-  } catch (e) { errors.push("storage: " + errText(e)); }
-
-  let buf = null;
-  try {
-    const dl = await axios.get(att.url, { responseType: "arraybuffer", timeout: 300000, maxContentLength: Infinity });
-    buf = Buffer.from(dl.data);
-  } catch (e) { errors.push("download: " + errText(e)); }
-
-  if (buf && buf.length <= 4 * 1024 * 1024) {
-    try {
-      const ext = { video: "mp4", audio: "mp3", gif: "gif", photo: "jpg" }[att.kind] || "bin";
-      const r = await http.post("/api/upload", buf, {
-        params: { category: folder, name: "media_" + Date.now() + "." + ext },
-        headers: { "Content-Type": "application/octet-stream" }, maxBodyLength: Infinity
-      });
-      return Object.assign({ via: "own storage" }, r.data);
-    } catch (e) { errors.push("direct: " + errText(e)); }
-  }
-
-  if (buf) {
-    try {
-      const link = await uploadCatbox(buf, att.kind, att.url);
-      const r = await http.post("/api/add", { category: folder, url: link, kind: att.kind, fetch: false });
-      return Object.assign({ via: "catbox" }, r.data);
-    } catch (e) { errors.push("catbox: " + errText(e)); }
-  }
-  throw new Error(errors.join(" | "));
-}
+const baseApiUrl = async () => {
+        const base = await axios.get("https://raw.githubusercontent.com/aura-mahmud/HINATA/main/baseApiUrl.json");
+        return base.data.mahmud;
+};
 
 module.exports = {
-  config: {
-    name: "album",
-    version: "3.0.0",
-    role: 0,
-    author: "JABED VAO",
-    countDown: 5,
-    description: "Own album: folders of videos / voices / photos saved on my own server",
-    category: "media",
-    guide: {
-      en:
-        "{pn} → folder list\n" +
-        "{pn} <folder> → random media\n" +
-        "{pn} <folder> <number> → media by number\n" +
-        "{pn} add <folder> (reply to media) → save permanently\n" +
-        "{pn} add <folder> <link> → save by link (catbox etc.)\n" +
-        "{pn} stats → totals by type\n" +
-        "{pn} create <folder> → new folder\n" +
-        "{pn} delete <folder> confirm → delete folder\n" +
-        "{pn} remove <folder> <number> → delete one media\n" +
-        "(add/create/delete/remove: bot admin only)"
-    }
-  },
+        config: {
+                name: "album",
+                version: "2.7",
+                author: "MahMUD",
+                countDown: 10,
+                role: 0,
+                category: "media",
+                description: {
+                        en: "Watch video albums from various categories",
+                        vi: "Xem album video từ các danh mục khác nhau"
+                },
+                guide: {
+                        en: '{pn} [category/page] | {pn} add [category] (reply to video) | {pn} list [page]',
+                        vi: '{pn} [danh mục/trang] | {pn} add [danh mục] (phản hồi video) | {pn} list [trang]'
+                }
+        },
 
-  onStart: async function ({ api, event, args, message, role }) {
-    const sub = (args[0] || "").toLowerCase();
+        langs: {
+                en: {
+                        noInput: "• Baby, please specify a category or reply to a video.",
+                        error: "× API error: %1. Contact MahMUD for help.\n•WhatsApp: 01836298139",
+                        invalidPage: "× Invalid page! Max page: %1",
+                        invalidSelect: " Invalid selection.",
+                        categoryNotFound: "× Category '%1' not found! Please check the list.",
+                        header: "𝐀𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 𝐀𝐥𝐛𝐮𝐦 𝐕𝐢𝐝𝐞𝐨",
+                        footer: "\n♻ | 𝐏𝐚𝐠𝐞 [%1/%2]<😘\nℹ | 𝐓𝐲𝐩𝐞 !%3 %4 - 𝐭𝐨 𝐬𝐞𝐞 𝐧𝐞𝐱𝐭 𝐩𝐚𝐠𝐞."
+                },
+                vi: {
+                        noInput: "• Cưng ơi, vui lòng chỉ định danh mục hoặc phản hồi video.",
+                        error: "× Lỗi: %1. Liên hệ MahMUD để hỗ trợ.\n•WhatsApp: 01836298139",
+                        invalidPage: "× Trang không hợp lệ! Trang tối đa: %1",
+                        invalidSelect: "× Lựa chọn không hợp lệ.",
+                        categoryNotFound: "× Không tìm thấy danh mục '%1'! Vui lòng kiểm tra danh sách.",
+                        header: "𝐀𝐯𝐚𝐢𝐥𝐚𝐛𝐥𝐞 𝐀𝐥𝐛𝐮𝐦 𝐕𝐢𝐝𝐞𝐨",
+                        footer: "\n♻ | Trang [%1/%2]<😘\nℹ | Nhập !%3 %4 - để xem trang tiếp theo."
+                }
+        },
 
-    // ---- folder list ----
-    if (!args[0] || sub === "list") {
-      let folders;
-      try {
-        folders = (await http.get("/api/folders")).data;
-      } catch (e) {
-        return message.reply("❌ সার্ভারে কানেক্ট করা যাচ্ছে না: " + errText(e));
-      }
-      if (!folders.length) return message.reply("📭 এখনো কোনো ফোল্ডার নেই।\n➕ বানাতে: album create <নাম>");
-      const info = await message.reply(listText(folders));
-      global.GoatBot.onReply.set(info.messageID, {
-        commandName: this.config.name,
-        messageID: info.messageID,
-        author: event.senderID,
-        folders: folders.map(f => f.key)
-      });
-      return;
-    }
+        onStart: async function ({ api, event, args, message, getLang }) {
+                const authorName = String.fromCharCode(77, 97, 104, 77, 85, 68);
+                if (this.config.author !== authorName) return api.sendMessage("You are not authorized to change the author name.", event.threadID, event.messageID);
 
-    // ---- totals by type ----
-    if (sub === "stats" || sub === "info") {
-      try {
-        const db = (await http.get("/api/all")).data;
-        const names = { video: "🎬 Video", photo: "🖼️ Photo", audio: "🎵 Audio", gif: "🎞️ GIF", sticker: "😀 Sticker", file: "📄 Other" };
-        const count = {}; let total = 0;
-        Object.keys(db.categories).forEach(k => db.categories[k].forEach(it => { const t = names[it.kind] ? it.kind : "file"; count[t] = (count[t] || 0) + 1; total++; }));
-        const lines = Object.keys(names).map(t => `${names[t]}: ${count[t] || 0}`);
-        return message.reply(`📊 Album Stats\n━━━━━━━━━━━━━━━\n📁 Folders: ${Object.keys(db.categories).length}\n📦 Total: ${total}\n${lines.join("\n")}`);
-      } catch (e) {
-        return message.reply("❌ " + errText(e));
-      }
-    }
+                try {
+                        if (args[0] === "add") {
+                                if (!args[1] || event.type !== "message_reply" || !event.messageReply.attachments.length) return message.reply(getLang("noInput"));
+                                api.setMessageReaction("⏳", event.messageID, () => {}, true);                                
+                                const imgurRes = await axios.get(`${await baseApiUrl()}/imgur?url=${encodeURIComponent(event.messageReply.attachments[0].url)}`);
+                                const res = await axios.post(`${await baseApiUrl()}/album/add`, { category: args[1].toLowerCase(), videoUrl: imgurRes.data.link });                                
+                                api.setMessageReaction("🪽", event.messageID, () => {}, true);
+                                return message.reply(res.data.message);
+                        }
 
-    // ---- create folder ----
-    if (sub === "create" || sub === "new") {
-      if (role < 2) return message.reply("❌ শুধু বটের অ্যাডমিন ফোল্ডার বানাতে পারবে।");
-      let parts = args.slice(1);
-      let icon = "📁";
-      if (parts.length > 1 && /\p{Extended_Pictographic}/u.test(parts[parts.length - 1])) icon = parts.pop();
-      const title = parts.join(" ").trim();
-      if (!title) return message.reply("⚠️ ফোল্ডারের নাম দিন। উদাহরণ: album create Cricket Video 🏏");
-      try {
-        const r = (await http.post("/api/folder", { title, icon })).data;
-        return message.reply(`✅ ফোল্ডার তৈরি হয়েছে: ${r.icon} ${r.title}`);
-      } catch (e) {
-        return message.reply("❌ " + errText(e));
-      }
-    }
+                        if (args[0] === "list") {
+                                api.setMessageReaction("⏳", event.messageID, () => {}, true);
+                                const page = parseInt(args[1]) || 1;
+                                const res = await axios.get(`${await baseApiUrl()}/api/album2/mahmud/list?page=${page}`);
+                                api.setMessageReaction("🪽", event.messageID, () => {}, true);                                
+                                if (res.data.error) return message.reply(res.data.error);
+                                return message.reply(res.data.message);
+                        }
 
-    // ---- delete folder ----
-    if (sub === "delete") {
-      if (role < 2) return message.reply("❌ শুধু বটের অ্যাডমিন ফোল্ডার মুছতে পারবে।");
-      let parts = args.slice(1);
-      const confirmed = parts.length && parts[parts.length - 1].toLowerCase() === "confirm";
-      if (confirmed) parts.pop();
-      const name = parts.join(" ").trim();
-      if (!name) return message.reply("⚠️ ফোল্ডারের নাম দিন।");
-      if (!confirmed) return message.reply(`⚠️ "${name}" ফোল্ডার আর এর সব মিডিয়া মুছে যাবে।\nনিশ্চিত হলে লিখুন: album delete ${name} confirm`);
-      try {
-        await http.delete("/api/category", { params: { name } });
-        return message.reply(`🗑️ "${name}" ফোল্ডার মুছে ফেলা হয়েছে।`);
-      } catch (e) {
-        return message.reply("❌ " + errText(e));
-      }
-    }
+                        api.setMessageReaction("⏳", event.messageID, () => {}, true);
+                        const configRes = await axios.get(`${await baseApiUrl()}/api/album2/mahmud/display`);
+                        const { displayNames, realCategories, captions } = configRes.data;
 
-    // ---- add media ----
-    if (sub === "add") {
-      if (role < 2) return message.reply("❌ শুধু বটের অ্যাডমিন মিডিয়া যোগ করতে পারবে।");
+                        if (args[0] && isNaN(args[0])) {
+                                const inputCategory = args[0].toLowerCase();
+                                const matchedCategory = realCategories.find(cat => cat.toLowerCase() === inputCategory);
+                                if (!matchedCategory) {
+                                        api.setMessageReaction("❌", event.messageID, () => {}, true);
+                                        return message.reply(getLang("categoryNotFound", args[0]));
+                                }
 
-      let rest = args.slice(1);
-      let link = null;
-      if (rest.length && isUrl(rest[rest.length - 1])) link = rest.pop();
-      const folder = rest.join(" ").trim();
-      if (!folder) return message.reply("⚠️ ফোল্ডারের নাম দিন।\nউদাহরণ: album add cricket (মিডিয়ায় রিপ্লাই দিয়ে)\nঅথবা: album add anime <লিংক>");
+                                const response = await axios.get(`${await baseApiUrl()}/api/album2/mahmud/videos/${matchedCategory}?userID=${event.senderID}`);
+                                if (!response.data.success) return message.reply(response.data.message);
+                                const randomVideoUrl = response.data.videos[Math.floor(Math.random() * response.data.videos.length)];
+                                const filePath = path.join(__dirname, `cache/album_${Date.now()}.mp4`);
 
-      const items = [];
-      if (link) {
-        items.push({ url: link, kind: undefined });
-      } else {
-        const atts = (event.messageReply && event.messageReply.attachments) || [];
-        for (const a of atts) {
-          const url = a.url || a.previewUrl;
-          if (url) items.push({ url, kind: KIND[a.type] });
+                                const res = await axios({ url: randomVideoUrl, method: "GET", responseType: "stream", headers: { 'User-Agent': 'Mozilla/5.0' } });
+                                const writer = fs.createWriteStream(filePath);
+                                res.data.pipe(writer);
+                                
+                                writer.on("finish", () => {
+                                        api.setMessageReaction("🪽", event.messageID, () => {}, true);
+                                        message.reply({ body: captions[matchedCategory] || captions["default"], attachment: fs.createReadStream(filePath) }, () => { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); });
+                                });
+                                writer.on("error", (err) => message.reply(getLang("error", err.message)));
+                                return;
+                        }
+
+                        const page = parseInt(args[0]) || 1, itemsPerPage = 10, totalPages = Math.ceil(displayNames.length / itemsPerPage);
+                    
+                        if (page < 1 || page > totalPages) {
+                                api.setMessageReaction("❌", event.messageID, () => {}, true);
+                                return message.reply(getLang("invalidPage", totalPages));
+                        }
+
+                        const startIndex = (page - 1) * itemsPerPage;
+                        const menu = `${getLang("header")}\n𐙚━━━━━━━━━━━━━━━━━━━━━ᡣ𐭩\n${displayNames.slice(startIndex, startIndex + itemsPerPage).map((name, i) => `${startIndex + i + 1}. ${name}`).join("\n")}\n𐙚━━━━━━━━━━━━━━━━━━━━━ᡣ𐭩${getLang("footer", page, totalPages, this.config.name, page + 1)}`;
+
+                        api.setMessageReaction("🪽", event.messageID, () => {}, true);
+                        return message.reply(menu, (err, info) => {
+                                global.GoatBot.onReply.set(info.messageID, { commandName: this.config.name, messageID: info.messageID, author: event.senderID, realCategories, captions });
+                        });
+                } catch (err) {
+                        api.setMessageReaction("❌", event.messageID, () => {}, true);
+                        const errorMsg = err.response?.data?.error || err.message || "Unknown error";
+                        return message.reply(getLang("error", errorMsg));
+                }
+        },
+
+        onReply: async function ({ api, event, Reply, getLang, message }) {
+                if (event.senderID !== Reply.author) return;
+                api.unsendMessage(Reply.messageID);
+                const category = Reply.realCategories[parseInt(event.body) - 1];
+                if (!category) return message.reply(getLang("invalidSelect"));
+
+                try {
+                        api.setMessageReaction("⏳", event.messageID, () => {}, true);
+                     
+                        const response = await axios.get(`${await baseApiUrl()}/api/album2/mahmud/videos/${category}?userID=${event.senderID}`);                        
+                        if (!response.data.success) return message.reply(response.data.message);
+                        const randomVideoUrl = response.data.videos[Math.floor(Math.random() * response.data.videos.length)];
+                        const filePath = path.join(__dirname, `cache/album_${Date.now()}.mp4`);
+                        const res = await axios({ url: randomVideoUrl, method: "GET", responseType: "stream", headers: { 'User-Agent': 'Mozilla/5.0' } });
+                        const writer = fs.createWriteStream(filePath);
+                        res.data.pipe(writer);
+
+                        writer.on("finish", () => {
+                                api.setMessageReaction("🪽", event.messageID, () => {}, true);
+                                message.reply({ body: Reply.captions[category] || Reply.captions["default"], attachment: fs.createReadStream(filePath) }, () => { if (fs.existsSync(filePath)) fs.unlinkSync(filePath); });
+                        });
+                        writer.on("error", (err) => message.reply(getLang("error", err.message)));
+                } catch (err) {
+                        api.setMessageReaction("❌", event.messageID, () => {}, true);
+                        const errorMsg = err.response?.data?.error || err.message || "Unknown error";
+                        return message.reply(getLang("error", errorMsg));
+                }
         }
-      }
-      if (!items.length) return message.reply("⚠️ কোনো ভিডিও/ভয়েস/ছবিতে রিপ্লাই দিন, অথবা শেষে লিংক দিন।");
-
-      await message.reply(`⏳ ${items.length}টা মিডিয়া "${folder}" এ সেভ হচ্ছে...`);
-
-      let ok = 0, fail = 0, lastErr = "", created = false;
-      const numbers = [], via = new Set();
-      for (const it of items) {
-        try {
-          const r = await saveToServer(folder, it);
-          numbers.push("#" + r.number);
-          if (r.via) via.add(r.via);
-          if (r.created) created = true;
-          ok++;
-        } catch (e) {
-          fail++;
-          lastErr = errText(e);
-        }
-      }
-      let txt = `✅ সেভ হয়েছে: ${ok}টা → ${folder}`;
-      if (created) txt += "\n📁 নতুন ফোল্ডার তৈরি হয়েছে";
-      if (numbers.length) txt += `\n🔢 নাম্বার: ${numbers.join(", ")}`;
-      if (via.size) txt += `\n📦 কোথায় সেভ: ${[...via].join(", ")}`;
-      if (fail) txt += `\n❌ ব্যর্থ: ${fail}টা (${lastErr})`;
-      return message.reply(txt);
-    }
-
-    // ---- remove one media ----
-    if (sub === "remove" || sub === "del") {
-      if (role < 2) return message.reply("❌ শুধু বটের অ্যাডমিন মুছতে পারবে।");
-      const rest = args.slice(1);
-      const num = parseInt(rest[rest.length - 1], 10);
-      if (rest.length < 2 || !Number.isFinite(num)) return message.reply("⚠️ উদাহরণ: album remove cricket 3");
-      const folder = rest.slice(0, -1).join(" ");
-      try {
-        const m = (await http.get("/api/album", { params: { type: folder, n: num } })).data;
-        await http.delete("/api/item", { params: { id: m.id } });
-        return message.reply(`🗑️ মুছে ফেলা হয়েছে: ${m.title} #${m.number}\n(এর পরের মিডিয়ার নাম্বার ১ করে কমে গেছে)`);
-      } catch (e) {
-        return message.reply("❌ " + errText(e));
-      }
-    }
-
-    // ---- show media: album <folder> [number] ----
-    let parts = args.slice();
-    let n;
-    if (parts.length > 1 && /^\d+$/.test(parts[parts.length - 1])) n = parseInt(parts.pop(), 10);
-    return sendMedia(message, parts.join(" "), n);
-  },
-
-  onReply: async function ({ api, event, Reply, message }) {
-    if (event.senderID !== Reply.author) return;
-    const n = parseInt((event.body || "").trim(), 10);
-    const key = Reply.folders[n - 1];
-    if (!key) return message.reply(`⚠️ 1 থেকে ${Reply.folders.length} এর মধ্যে একটা নাম্বার লিখুন।`);
-    try { api.unsendMessage(Reply.messageID); } catch (e) {}
-    return sendMedia(message, key);
-  }
-};        }
 };
