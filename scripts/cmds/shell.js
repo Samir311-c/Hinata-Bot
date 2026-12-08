@@ -1,69 +1,64 @@
-const util = require('util');
-const HINATAc = util.promisify(require('child_process').HINATAc);
+const { exec } = require("child_process");
+const { removeHomeDir } = global.utils;
+
+const MAX_OUTPUT = 3500;
 
 module.exports = {
-        config: {
-                name: "shell",
-                aliases: ["terminal", "sh"],
-                version: "1.7",
-                author: "MahMUD",
-                countDown: 5,
-                role: 2,
-                description: {
-                        bn: "সরাসরি সার্ভার টার্মিনালে কমান্ড রান করুন (অ্যাডমিন)",
-                        en: "Run commands directly in the server terminal (Admin)",
-                        vi: "Chạy lệnh trực tiếp trong terminal máy chủ (Quản trị viên)"
-                },
-                category: "admin",
-                guide: {
-                        bn: '   {pn} <কমান্ড>: টার্মিনাল কমান্ড রান করতে ব্যবহার করুন',
-                        en: '   {pn} <command>: Use to run terminal commands',
-                        vi: '   {pn} <lệnh>: Sử dụng để chạy lệnh terminal'
-                }
-        },
+	config: {
+		name: "shell",
+		aliases: ["sh", "exec", "run"],
+		version: "1.0",
+		author: "Neoaz 🐊",
+		countDown: 5,
+		role: 2,
+		description: {
+			en: "run a shell command on the bot server"
+		},
+		category: "owner",
+		guide: {
+			en: "{pn} <command>"
+		}
+	},
 
-        langs: {
-                bn: {
-                        noInput: "× বেবি, টার্মিনালে রান করার জন্য কোনো কমান্ড দাও! 💻",
-                        error: "× সমস্যা হয়েছে: %1। প্রয়োজনে Contact MahMUD।"
-                },
-                en: {
-                        noInput: "× Baby, please provide a command to run in terminal! 💻",
-                        error: "× Execution error: %1. Contact MahMUD for help."
-                },
-                vi: {
-                        noInput: "× Cưng ơi, hãy cung cấp lệnh để chạy trong terminal! 💻",
-                        error: "× Lỗi thực thi: %1. Liên hệ MahMUD để hỗ trợ."
-                }
-        },
+	langs: {
+		en: {
+			noCommand: "Please enter a shell command to run.",
+			running: "Running...",
+			empty: "(no output)",
+			truncated: "\n... (output truncated)"
+		}
+	},
 
-        onStart: async function ({ api, event, args, message, getLang }) {
-                const authorName = String.fromCharCode(77, 97, 104, 77, 85, 68);
-                if (this.config.author !== authorName) {
-                        return api.sendMessage("You are not authorized to change the author name.", event.threadID, event.messageID);
-                }
+	onStart: async function ({ args, message, api, getLang }) {
+		const command = args.join(" ").trim();
+		if (!command)
+			return message.SyntaxError ? message.SyntaxError() : message.reply(getLang("noCommand"));
 
-                const command = args.join(" ");
-                if (!command) return message.reply(getLang("noInput"));
+		const msg = await message.reply(getLang("running"));
 
-                try {
-                        
-                        api.setMessageReaction("⏳", event.messageID, () => {}, true);
+		const result = await new Promise((resolve) => {
+			exec(command, { cwd: process.cwd(), maxBuffer: 1024 * 1024 * 8 }, (err, stdout, stderr) => {
+				resolve({
+					err,
+					stdout: stdout ? String(stdout) : "",
+					stderr: stderr ? String(stderr) : ""
+				});
+			});
+		});
 
-                        const { stdout, stderr } = await HINATAc(command);
+		let output = (result.stdout + "\n" + result.stderr).trim();
+		output = removeHomeDir(output);
+		if (!output && result.err)
+			output = removeHomeDir(String(result.err.message || result.err));
+		if (!output)
+			output = getLang("empty");
 
-                        if (stderr) {
-                                api.setMessageReaction("⚠️", event.messageID, () => {}, true);
-                                return message.send(`[STDERR]\n${stderr}`);
-                        }
+		let body = output;
+		if (body.length > MAX_OUTPUT)
+			body = body.slice(0, MAX_OUTPUT) + getLang("truncated");
 
-                        api.setMessageReaction("✅", event.messageID, () => {}, true);
-                        return message.send(stdout || "✅ Command HINATAcuted (No output)");
-
-                } catch (err) {
-                        console.error("Shell Error:", err);
-                        api.setMessageReaction("❌", event.messageID, () => {}, true);
-                        return message.reply(getLang("error", err.message));
-                }
-        }
+		if (msg && msg.messageID && typeof api.editMessage == "function")
+			return await api.editMessage(body, msg.messageID);
+		return message.reply(body);
+	}
 };
