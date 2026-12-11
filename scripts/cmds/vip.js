@@ -1,10 +1,30 @@
 const { config } = global.GoatBot;
 const { writeFileSync } = require("fs-extra");
 
+// ---------- Avatar effect helpers ----------
+const avatarEffects = ["avatar_love", "avatar_anger", "avatar_laugh", "avatar_cry"];
+const withEffect = (body) => ({
+        body,
+        effect: avatarEffects[Math.floor(Math.random() * avatarEffects.length)]
+});
+
+// ইফেক্টসহ পাঠায়; ইফেক্ট পাঠাতে fail করলেই শুধু সাধারণ মেসেজ যাবে
+const sendFx = async (message, body) => {
+        try {
+                return await message.reply(withEffect(body));
+        } catch (e) {
+                try {
+                        return await message.reply(body);
+                } catch (e2) {
+                        return null;
+                }
+        }
+};
+
 module.exports = {
         config: {
                 name: "vip",
-                version: "1.7",
+                version: "1.8",
                 author: "MahMUD",
                 countDown: 5,
                 role: 2,
@@ -18,11 +38,11 @@ module.exports = {
 
         langs: {
                 bn: {
-                        added: "🌟 | সফলভাবে %1 জনকে VIP রোল দেওয়া হয়েছে:\n%2",
+                        added: "🌟 | সফলভাবে %1 জনকে VIP রোল দেওয়া হয়েছে:\n%2",
                         already: "\n⚠️ | %1 জন আগে থেকেই VIP ছিল:\n%2",
                         missingAdd: "⚠️ | বেবি, VIP করতে আইডি দিন অথবা ট্যাগ করুন!",
-                        removed: "🚫 | সফলভাবে %1 জনের VIP রোল সরানো হয়েছে:\n%2",
-                        notIn: "⚠️ | %1 জন VIP তালিকায় ছিল না:\n%2",
+                        removed: "🚫 | সফলভাবে %1 জনের VIP রোল সরানো হয়েছে:\n%2",
+                        notIn: "⚠️ | %1 জন VIP তালিকায় ছিল না:\n%2",
                         list: "🌟 | VIP ইউজার তালিকা:\n\n%1"
                 },
                 en: {
@@ -35,15 +55,14 @@ module.exports = {
                 }
         },
 
-        onStart: async function ({ api, message, args, usersData, event, getLang }) {
+        onStart: async function ({ message, args, usersData, event, getLang }) {
                 const action = args[0]?.toLowerCase();
-                const { threadID, messageID } = event;
                 if (!config.vipUser) config.vipUser = [];
 
                 switch (action) {
                         case "add": {
                                 if (args[1] || event.messageReply) {
-                                        let uids = Object.keys(event.mentions).length > 0 ? Object.keys(event.mentions) : 
+                                        let uids = Object.keys(event.mentions).length > 0 ? Object.keys(event.mentions) :
                                                    event.messageReply ? [event.messageReply.senderID] : args.filter(arg => !isNaN(arg));
 
                                         const notInIds = [], inIds = [];
@@ -55,12 +74,12 @@ module.exports = {
 
                                         const response = (notInIds.length > 0 ? getLang("added", notInIds.length, getNames.filter(u => notInIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "")
                                                 + (inIds.length > 0 ? getLang("already", inIds.length, getNames.filter(u => inIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "");
-                                        return api.sendMessage(response, threadID, messageID);
-                                } else return api.sendMessage(getLang("missingAdd"), threadID, messageID);
+                                        return sendFx(message, response);
+                                } else return sendFx(message, getLang("missingAdd"));
                         }
                         case "remove": {
                                 if (args[1] || event.messageReply) {
-                                        let uids = Object.keys(event.mentions).length > 0 ? Object.keys(event.mentions) : 
+                                        let uids = Object.keys(event.mentions).length > 0 ? Object.keys(event.mentions) :
                                                    event.messageReply ? [event.messageReply.senderID] : args.filter(arg => !isNaN(arg));
 
                                         const inIds = [], notInIds = [];
@@ -72,12 +91,12 @@ module.exports = {
 
                                         const response = (inIds.length > 0 ? getLang("removed", inIds.length, getNames.filter(u => inIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "")
                                                 + (notInIds.length > 0 ? getLang("notIn", notInIds.length, getNames.filter(u => notInIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "");
-                                        return api.sendMessage(response, threadID, messageID);
-                                } else return api.sendMessage(getLang("missingAdd"), threadID, messageID);
+                                        return sendFx(message, response);
+                                } else return sendFx(message, getLang("missingAdd"));
                         }
                         case "list": {
                                 const getNames = await Promise.all(config.vipUser.map(uid => usersData.getName(uid).then(name => ({ uid, name }))));
-                                return api.sendMessage(getLang("list", getNames.map(({ uid, name }) => `• ${name}\n  └ ID: ${uid}`).join("\n\n")), threadID, messageID);
+                                return sendFx(message, getLang("list", getNames.map(({ uid, name }) => `• ${name}\n  └ ID: ${uid}`).join("\n\n")));
                         }
                         default: return message.SyntaxError();
                 }
