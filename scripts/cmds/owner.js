@@ -29,7 +29,7 @@ module.exports = {
     const ownerName = "Samir";
     const ownerAge = "15+";
     const fbName = "Ry Samir";
-    const messenger = "https://www.facebook.com/ry.samir";
+    const messenger = "https://www.facebook.com/Ry.Samir";
     const whatsapp = "https://wa.me/qr/2S××××××××××";
     const telegram = "@Nothing";
     const address = "Tangail, Dhaka, Bangladesh";
@@ -37,7 +37,7 @@ module.exports = {
     const relationship = "Single";
 
     const videoLinks = [
-      "https://files.catbox.moe/4i0rm4.mp4"
+      "https://files.catbox.moe/ynm14f.mp4"
     ];
 
     const videoLink = videoLinks[Math.floor(Math.random() * videoLinks.length)];
