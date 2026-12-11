@@ -1,10 +1,30 @@
 const { config } = global.GoatBot;
 const { writeFileSync } = require("fs-extra");
 
+// ---------- Avatar effect helpers ----------
+const avatarEffects = ["avatar_love", "avatar_anger", "avatar_laugh", "avatar_cry"];
+const withEffect = (body) => ({
+        body,
+        effect: avatarEffects[Math.floor(Math.random() * avatarEffects.length)]
+});
+
+// ইফেক্টসহ পাঠায়; ইফেক্ট পাঠাতে fail করলেই শুধু সাধারণ মেসেজ যাবে
+const sendFx = async (message, body) => {
+        try {
+                return await message.reply(withEffect(body));
+        } catch (e) {
+                try {
+                        return await message.reply(body);
+                } catch (e2) {
+                        return null;
+                }
+        }
+};
+
 module.exports = {
         config: {
                 name: "admin",
-                version: "1.7",
+                version: "1.8",
                 author: "MahMUD",
                 countDown: 5,
                 role: 2,
@@ -23,11 +43,11 @@ module.exports = {
 
         langs: {
                 bn: {
-                        added: "✅ | সফলভাবে %1 জনকে অ্যাডমিন করা হয়েছে:\n%2",
+                        added: "✅ | সফলভাবে %1 জনকে অ্যাডমিন করা হয়েছে:\n%2",
                         alreadyAdmin: "\n⚠️ | %1 জন আগে থেকেই অ্যাডমিন ছিল:\n%2",
                         missingIdAdd: "⚠️ | বেবি, অ্যাডমিন করতে আইডি দিন অথবা কাউকে ট্যাগ করুন!",
-                        removed: "✅ | সফলভাবে %1 জনের অ্যাডমিন পারমিশন সরানো হয়েছে:\n%2",
-                        notAdmin: "⚠️ | %1 জন অ্যাডমিন তালিকায় ছিল না:\n%2",
+                        removed: "✅ | সফলভাবে %1 জনের অ্যাডমিন পারমিশন সরানো হয়েছে:\n%2",
+                        notAdmin: "⚠️ | %1 জন অ্যাডমিন তালিকায় ছিল না:\n%2",
                         missingIdRemove: "⚠️ | বেবি, অ্যাডমিন সরাতে আইডি দিন অথবা কাউকে ট্যাগ করুন!",
                         listAdmin: "👑 | বোট অ্যাডমিন তালিকা:\n\n%1"
                 },
@@ -51,9 +71,8 @@ module.exports = {
                 }
         },
 
-        onStart: async function ({ api, message, args, usersData, event, getLang }) {
+        onStart: async function ({ message, args, usersData, event, getLang }) {
                 const action = args[0]?.toLowerCase();
-                const { threadID, messageID } = event;
 
                 switch (action) {
                         case "add":
@@ -83,9 +102,9 @@ module.exports = {
                                         const response = (notAdminIds.length > 0 ? getLang("added", notAdminIds.length, getNames.filter(u => notAdminIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "")
                                                 + (adminIds.length > 0 ? getLang("alreadyAdmin", adminIds.length, getNames.filter(u => adminIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "");
 
-                                        return api.sendMessage(response, threadID, messageID);
+                                        return sendFx(message, response);
                                 } else {
-                                        return api.sendMessage(getLang("missingIdAdd"), threadID, messageID);
+                                        return sendFx(message, getLang("missingIdAdd"));
                                 }
                         }
 
@@ -118,9 +137,9 @@ module.exports = {
                                         const response = (adminIds.length > 0 ? getLang("removed", adminIds.length, getNames.filter(u => adminIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "")
                                                 + (notAdminIds.length > 0 ? getLang("notAdmin", notAdminIds.length, getNames.filter(u => notAdminIds.includes(u.uid)).map(({ uid, name }) => `• ${name} (${uid})`).join("\n")) : "");
 
-                                        return api.sendMessage(response, threadID, messageID);
+                                        return sendFx(message, response);
                                 } else {
-                                        return api.sendMessage(getLang("missingIdRemove"), threadID, messageID);
+                                        return sendFx(message, getLang("missingIdRemove"));
                                 }
                         }
 
@@ -128,7 +147,7 @@ module.exports = {
                         case "-l": {
                                 const getNames = await Promise.all(config.adminBot.map(uid => usersData.getName(uid).then(name => ({ uid, name }))));
                                 const listMsg = getLang("listAdmin", getNames.map(({ uid, name }) => `• ${name}\n  └ ID: ${uid}`).join("\n\n"));
-                                return api.sendMessage(listMsg, threadID, messageID);
+                                return sendFx(message, listMsg);
                         }
 
                         default:
